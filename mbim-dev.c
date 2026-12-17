@@ -117,6 +117,15 @@ mbim_recv(struct uloop_fd *u, unsigned int events)
 			mbim_send_close_msg();
 		break;
 	case MBIM_MESSAGE_TYPE_COMMAND_DONE:
+		/* buffer_length comes from the device, keep it inside what was read */
+		if ((size_t) cnt < sizeof(*hdr) + sizeof(*msg) ||
+		    le32toh(msg->buffer_length) > (size_t) cnt - sizeof(*hdr) - sizeof(*msg)) {
+			fprintf(stderr, "message not long enough\n");
+			return_code = -1;
+			no_close = 0;
+			mbim_send_close_msg();
+			break;
+		}
 		if (verbose) {
 			printf("  command_id: %04X\n", le32toh(msg->command_id));
 			printf("  status_code: %04X\n", le32toh(msg->status_code));

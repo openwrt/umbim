@@ -85,7 +85,7 @@ extern uint8_t basic_connect[16];
 extern int transaction_id;
 
 const char* mbim_enum_string(struct mbim_enum *e, uint32_t key);
-char* mbim_get_string(struct mbim_string *str, char *in);
+const char* mbim_get_string(struct mbim_string *str, char *in, size_t len);
 void mbim_setup_header(struct mbim_message_header *hdr, MbimMessageType type, int length);
 uint8_t* mbim_setup_command_msg(uint8_t *uuid, uint32_t type, uint32_t command_id, int len);
 int mbim_send_open_msg(void);
@@ -93,8 +93,8 @@ int mbim_send_close_msg(void);
 int mbim_send_command_msg(void);
 int mbim_add_payload(uint8_t len);
 int mbim_encode_string(struct mbim_string *str, char *in);
-void mbim_get_ipv4(void *buffer, char *out, uint32_t offset);
-void mbim_get_ipv6(void *buffer, char *out, uint32_t offset);
-uint32_t mbim_get_int(void *buffer, uint32_t offset);
+int mbim_get_ipv4(void *buffer, size_t len, char *out, uint64_t offset);
+int mbim_get_ipv6(void *buffer, size_t len, char *out, uint64_t offset);
+int mbim_get_int(void *buffer, size_t len, uint64_t offset, uint32_t *val);
 
 #endif

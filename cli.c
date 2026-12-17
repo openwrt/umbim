@@ -20,6 +20,7 @@
 
 #include <alloca.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,16 +46,18 @@ static int
 mbim_device_caps_response(void *buffer, size_t len)
 {
 	struct mbim_basic_connect_device_caps_r *caps = (struct mbim_basic_connect_device_caps_r *) buffer;
-	char *deviceid, *firmwareinfo, *hardwareinfo;
+	const char *deviceid, *firmwareinfo, *hardwareinfo;
 
 	if (len < sizeof(struct mbim_basic_connect_device_caps_r)) {
 		fprintf(stderr, "message not long enough\n");
 		return -1;
 	}
 
-	deviceid = mbim_get_string(&caps->deviceid, buffer);
-	firmwareinfo = mbim_get_string(&caps->firmwareinfo, buffer);
-	hardwareinfo = mbim_get_string(&caps->hardwareinfo, buffer);
+	deviceid = mbim_get_string(&caps->deviceid, buffer, len);
+	firmwareinfo = mbim_get_string(&caps->firmwareinfo, buffer, len);
+	hardwareinfo = mbim_get_string(&caps->hardwareinfo, buffer, len);
+	if (!deviceid || !firmwareinfo || !hardwareinfo)
+		return -1;
 
 	printf("  devicetype: %04X - %s\n", le32toh(caps->devicetype),
 		mbim_enum_string(mbim_device_type_values, le32toh(caps->devicetype)));
@@ -100,7 +103,7 @@ mbim_home_provider_response(void *buffer, size_t len)
 {
 	struct mbim_basic_connect_home_provider_r *state = (struct mbim_basic_connect_home_provider_r *) buffer;
 	struct mbimprovider *provider;
-	char *provider_id, *provider_name;
+	const char *provider_id, *provider_name;
 
 	if (len < sizeof(struct mbim_basic_connect_home_provider_r)) {
 		fprintf(stderr, "message not long enough\n");
@@ -108,8 +111,10 @@ mbim_home_provider_response(void *buffer, size_t len)
 	}
 
 	provider = &state->provider;
-	provider_id = mbim_get_string(&provider->providerid, buffer);
-	provider_name = mbim_get_string(&provider->providername, buffer);
+	provider_id = mbim_get_string(&provider->providerid, buffer, len);
+	provider_name = mbim_get_string(&provider->providername, buffer, len);
+	if (!provider_id || !provider_name)
+		return -1;
 
 	printf("  provider_id: %s\n", provider_id);
 	printf("  provider_name: %s\n", provider_name);
@@ -125,16 +130,18 @@ static int
 mbim_registration_response(void *buffer, size_t len)
 {
 	struct mbim_basic_connect_register_state_r *state = (struct mbim_basic_connect_register_state_r *) buffer;
-	char *provider_id, *provider_name, *roamingtext;
+	const char *provider_id, *provider_name, *roamingtext;
 
 	if (len < sizeof(struct mbim_basic_connect_register_state_r)) {
 		fprintf(stderr, "message not long enough\n");
 		return -1;
 	}
 
-	provider_id = mbim_get_string(&state->providerid, buffer);
-	provider_name = mbim_get_string(&state->providername, buffer);
-	roamingtext = mbim_get_string(&state->roamingtext, buffer);
+	provider_id = mbim_get_string(&state->providerid, buffer, len);
+	provider_name = mbim_get_string(&state->providername, buffer, len);
+	roamingtext = mbim_get_string(&state->roamingtext, buffer, len);
+	if (!provider_id || !provider_name || !roamingtext)
+		return -1;
 
 	printf("  nwerror: %04X - %s\n", le32toh(state->nwerror),
 		mbim_enum_string(mbim_nw_error_values, le32toh(state->nwerror)));
@@ -160,16 +167,27 @@ static int
 mbim_subscriber_response(void *buffer, size_t len)
 {
 	struct mbim_basic_connect_subscriber_ready_status_r *state = (struct mbim_basic_connect_subscriber_ready_status_r *) buffer;
-	char *subscriberid, *simiccid;
+	const char *subscriberid, *simiccid;
 	unsigned int nr;
+	uint32_t count;
 
 	if (len < sizeof(struct mbim_basic_connect_subscriber_ready_status_r)) {
 		fprintf(stderr, "message not long enough\n");
 		return -1;
 	}
 
-	subscriberid = mbim_get_string(&state->subscriberid, buffer);
-	simiccid = mbim_get_string(&state->simiccid, buffer);
+	count = le32toh(state->telephonenumberscount);
+	if (count >
+	    (len - offsetof(struct mbim_basic_connect_subscriber_ready_status_r, telephonenumbers)) /
+	    sizeof(struct mbim_string)) {
+		fprintf(stderr, "message not long enough\n");
+		return -1;
+	}
+
+	subscriberid = mbim_get_string(&state->subscriberid, buffer, len);
+	simiccid = mbim_get_string(&state->simiccid, buffer, len);
+	if (!subscriberid || !simiccid)
+		return -1;
 
 	printf("  readystate: %04X - %s\n", le32toh(state->readystate),
 		mbim_enum_string(mbim_subscriber_ready_state_values, le32toh(state->readystate)));
@@ -177,9 +195,11 @@ mbim_subscriber_response(void *buffer, size_t len)
 	printf("  subscriberid: %s\n", subscriberid);
 	if (le32toh(state->readyinfo) & MBIM_READY_INFO_FLAG_PROTECT_UNIQUE_ID)
 		printf("  dont display subscriberID: 1\n");
-	for (nr = 0; nr < le32toh(state->telephonenumberscount); nr++) {
+	for (nr = 0; nr < count; nr++) {
 		struct mbim_string *str = (void *)&state->telephonenumbers + (nr * sizeof(struct mbim_string));
-		char *number = mbim_get_string(str, buffer);
+		const char *number = mbim_get_string(str, buffer, len);
+		if (!number)
+			return -1;
 		printf("  number: %s\n", number);
 	}
 
@@ -244,7 +264,8 @@ mbim_config_response(void *buffer, size_t len)
 	struct mbim_basic_connect_ip_configuration_r *ip = (struct mbim_basic_connect_ip_configuration_r *) buffer;
 	char out[40];
 	unsigned int i;
-	uint32_t offset;
+	uint64_t offset;
+	uint32_t prefix;
 
 	if (len < sizeof(struct mbim_basic_connect_ip_configuration_r)) {
 		fprintf(stderr, "message not long enough\n");
@@ -253,41 +274,55 @@ mbim_config_response(void *buffer, size_t len)
 
 	if (le32toh(ip->ipv4configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_ADDRESS)
 		for (i = 0; i < le32toh(ip->ipv4addresscount); i++) {
-			offset = le32toh(ip->ipv4address) + (i * 4);
-			mbim_get_ipv4(buffer, out, 4 + offset);
-			printf("  ipv4address: %s/%d\n", out, mbim_get_int(buffer, offset));
+			offset = (uint64_t) le32toh(ip->ipv4address) + ((uint64_t) i * sizeof(struct mbimipv4element));
+			if (mbim_get_int(buffer, len, offset, &prefix) ||
+			    mbim_get_ipv4(buffer, len, out, 4 + offset))
+				goto out_of_bounds;
+			printf("  ipv4address: %s/%d\n", out, prefix);
 		}
 	if (le32toh(ip->ipv4configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_DNS) {
-		mbim_get_ipv4(buffer, out, le32toh(ip->ipv4gateway));
+		if (mbim_get_ipv4(buffer, len, out, le32toh(ip->ipv4gateway)))
+			goto out_of_bounds;
 		printf("  ipv4gateway: %s\n", out);
 	}
 	if (le32toh(ip->ipv4configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_MTU)
 		printf("  ipv4mtu: %d\n", le32toh(ip->ipv4mtu));
 	if (le32toh(ip->ipv4configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_DNS)
 		for (i = 0; i < le32toh(ip->ipv4dnsservercount); i++) {
-			mbim_get_ipv4(buffer, out, le32toh(ip->ipv4dnsserver) + (i * 4));
+			offset = (uint64_t) le32toh(ip->ipv4dnsserver) + ((uint64_t) i * 4);
+			if (mbim_get_ipv4(buffer, len, out, offset))
+				goto out_of_bounds;
 			printf("  ipv4dnsserver: %s\n", out);
 		}
 
 	if (le32toh(ip->ipv6configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_ADDRESS)
 		for (i = 0; i < le32toh(ip->ipv6addresscount); i++) {
-			offset = le32toh(ip->ipv6address) + (i * 16);
-			mbim_get_ipv6(buffer, out, 4 + offset);
-			printf("  ipv6address: %s/%d\n", out, mbim_get_int(buffer, offset));
+			offset = (uint64_t) le32toh(ip->ipv6address) + ((uint64_t) i * sizeof(struct mbimipv6element));
+			if (mbim_get_int(buffer, len, offset, &prefix) ||
+			    mbim_get_ipv6(buffer, len, out, 4 + offset))
+				goto out_of_bounds;
+			printf("  ipv6address: %s/%d\n", out, prefix);
 		}
 	if (le32toh(ip->ipv6configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_DNS) {
-		mbim_get_ipv6(buffer, out, le32toh(ip->ipv6gateway));
+		if (mbim_get_ipv6(buffer, len, out, le32toh(ip->ipv6gateway)))
+			goto out_of_bounds;
 		printf("  ipv6gateway: %s\n", out);
 	}
 	if (le32toh(ip->ipv6configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_MTU)
 		printf("  ipv6mtu: %d\n", le32toh(ip->ipv6mtu));
 	if (le32toh(ip->ipv6configurationavailable) & MBIM_IP_CONFIGURATION_AVAILABLE_FLAG_DNS)
 		for (i = 0; i < le32toh(ip->ipv6dnsservercount); i++) {
-			mbim_get_ipv6(buffer, out, le32toh(ip->ipv6dnsserver) + (i * 16));
+			offset = (uint64_t) le32toh(ip->ipv6dnsserver) + ((uint64_t) i * 16);
+			if (mbim_get_ipv6(buffer, len, out, offset))
+				goto out_of_bounds;
 			printf("  ipv6dnsserver: %s\n", out);
 		}
 
 	return 0;
+
+out_of_bounds:
+	fprintf(stderr, "address out of bounds\n");
+	return -1;
 }
 
 static int

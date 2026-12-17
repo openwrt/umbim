@@ -72,50 +72,84 @@ mbim_encode_string(struct mbim_string *str, char *in)
 	return 0;
 }
 
-char *
-mbim_get_string(struct mbim_string *str, char *in)
+/* true if [offset, offset + size) lies inside a buffer of len bytes */
+static int
+mbim_range_ok(size_t len, uint64_t offset, uint64_t size)
 {
-	char *p = &in[le32toh(str->offset)];
+	return offset <= len && size <= len - offset;
+}
+
+const char *
+mbim_get_string(struct mbim_string *str, char *in, size_t len)
+{
+	uint32_t offset = le32toh(str->offset);
+	uint32_t length = le32toh(str->length);
+	char *p;
 	unsigned int i;
 
-	if (!le32toh(str->offset))
-		return NULL;
+	if (!offset && !length)
+		return "";
 
-	if (le32toh(str->length)) {
-		for (i = 0; i < le32toh(str->length) / 2; i++)
-			p[i] = p[i * 2];
-		p[i] = '\0';
-		str->length = 0;
+	if (!offset || !mbim_range_ok(len, offset, length)) {
+		fprintf(stderr, "string out of bounds\n");
+		return NULL;
 	}
+
+	if (!length)
+		return "";
+
+	p = &in[offset];
+	for (i = 0; i < length / 2; i++)
+		p[i] = p[i * 2];
+	p[i] = '\0';
+	str->length = 0;
 
 	return p;
 }
 
-void
-mbim_get_ipv4(void *buffer, char *out, uint32_t offset)
+int
+mbim_get_ipv4(void *buffer, size_t len, char *out, uint64_t offset)
 {
-	uint8_t *b = buffer + offset;
+	const uint8_t *b;
 
+	if (!mbim_range_ok(len, offset, 4))
+		return -1;
+
+	b = (const uint8_t *) buffer + offset;
 	snprintf(out, 16, "%d.%d.%d.%d", b[0], b[1], b[2], b[3]);
+
+	return 0;
 }
 
-void
-mbim_get_ipv6(void *buffer, char *out, uint32_t offset)
+int
+mbim_get_ipv6(void *buffer, size_t len, char *out, uint64_t offset)
 {
-	uint8_t *b = buffer + offset;
+	const uint8_t *b;
 
+	if (!mbim_range_ok(len, offset, 16))
+		return -1;
+
+	b = (const uint8_t *) buffer + offset;
 	snprintf(out, 40, "%x:%x:%x:%x:%x:%x:%x:%x", b[0] << 8 | b[1],
 		 b[2] << 8 | b[3], b[4] << 8 | b[5], b[6] << 8 | b[7],
 		 b[8] << 8 | b[9], b[10] << 8 | b[11], b[12] << 8 | b[13],
 		 b[14] << 8 | b[15]);
+
+	return 0;
 }
 
-uint32_t
-mbim_get_int(void *buffer, uint32_t offset)
+int
+mbim_get_int(void *buffer, size_t len, uint64_t offset, uint32_t *val)
 {
-	uint32_t *i = buffer + offset;
+	uint32_t raw;
 
-	return le32toh(*i);
+	if (!mbim_range_ok(len, offset, sizeof(raw)))
+		return -1;
+
+	memcpy(&raw, (const uint8_t *) buffer + offset, sizeof(raw));
+	*val = le32toh(raw);
+
+	return 0;
 }
 
 const char*
